@@ -1,31 +1,211 @@
-name: TERRA AR Studio Pro — Cloud APK Builder
+name: Cloud APK Builder - C++ / NDK
 
 on:
-  push:
-    branches: [ main, master ]
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-apk-builder-${{ github.ref }}
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: android-actions/setup-android@v3
-      - name: Install NDK + CMake + Platform
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Prepare Project Workspace
+        id: prepare
+        shell: bash
+        env:
+          TARGET_SUBDIR: ""
+          ANDROID_APP_MODULE: "app"
         run: |
-          yes | sdkmanager --licenses > /dev/null || true
-          sdkmanager "platforms;android-34" "build-tools;34.0.0" "ndk;26.3.11579264" "cmake;3.22.1"
-      - uses: gradle/actions/setup-gradle@v4
+          set -euo pipefail
+          mkdir -p work_root
+          shopt -s dotglob nullglob
+          for item in *; do
+            if [ "$item" != "work_root" ] && [ "$item" != ".github" ] && [ "$item" != ".git" ] && [ "$item" != "firebase-config.json" ]; then
+              mv "$item" work_root/
+            fi
+          done
+          rm -rf work_root/__MACOSX
+          mkdir -p src_project
+          shopt -s dotglob nullglob
+          if [ -n "$TARGET_SUBDIR" ] && [ -d "work_root/$TARGET_SUBDIR" ]; then
+            mv "work_root/$TARGET_SUBDIR"/* src_project/
+          else
+            mv work_root/* src_project/
+          fi
+          rm -rf work_root
+          find src_project -name "local.properties" -type f -delete
+          PROJECT_DIR="src_project"
+          if [ ! -f "src_project/pubspec.yaml" ] && [ ! -f "src_project/package.json" ] && [ ! -f "src_project/settings.gradle" ] && [ ! -f "src_project/settings.gradle.kts" ] && [ ! -f "src_project/build.gradle" ] && [ ! -f "src_project/build.gradle.kts" ]; then
+            DETECTED_MARKER=$({ find src_project -maxdepth 4 -type f \( -name "pubspec.yaml" -o -name "package.json" -o -name "settings.gradle.kts" -o -name "settings.gradle" -o -name "build.gradle.kts" -o -name "build.gradle" \) ! -path "*/.*" ! -path "*/node_modules/*" ! -path "*/build/*" | awk -F/ '{print NF, $0}' | sort -n | head -n 1 | cut -d' ' -f2-; } || :)
+            if [ -n "$DETECTED_MARKER" ]; then
+              CAND_DIR=$(dirname "$DETECTED_MARKER")
+              CAND_BASE=$(basename "$CAND_DIR")
+              if [ "$CAND_BASE" = "app" ] || [ "$CAND_BASE" = "androidApp" ]; then
+                CAND_DIR=$(dirname "$CAND_DIR")
+              fi
+              if [ -d "$CAND_DIR" ]; then
+                PROJECT_DIR="$CAND_DIR"
+              fi
+            fi
+          fi
+          echo "Detected project root: $PROJECT_DIR"
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
         with:
-          gradle-version: '8.7'
-      - name: Build Debug APK
-        run: gradle :app:assembleDebug --no-daemon --stacktrace
-      - uses: actions/upload-artifact@v4
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Install Android NDK and CMake
+        working-directory: ${{ steps.prepare.outputs.project_dir }}
+        shell: bash
+        env:
+          NDK_VER: "26.3.11579264"
+          NDK_PKG: "ndk;26.3.11579264"
+          CMAKE_PKG: "cmake;3.22.1"
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK_ROOT" ]; then
+            echo "ERROR: ANDROID_HOME is not set on runner." >&2
+            exit 1
+          fi
+          SDKMANAGER_BIN=""
+          if command -v sdkmanager >/dev/null 2>&1; then
+            SDKMANAGER_BIN=$(command -v sdkmanager)
+          fi
+          if [ -z "$SDKMANAGER_BIN" ] && [ -x "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" ]; then
+            SDKMANAGER_BIN="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          if [ -z "$SDKMANAGER_BIN" ]; then
+            echo "ERROR: sdkmanager not found." >&2
+            exit 1
+          fi
+          set +o pipefail
+          yes | "$SDKMANAGER_BIN" --licenses >/dev/null 2>&1
+          yes | "$SDKMANAGER_BIN" "$NDK_PKG" "$CMAKE_PKG"
+          set -o pipefail
+          if [ -d "$SDK_ROOT/ndk/$NDK_VER" ]; then
+            echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/$NDK_VER" >> "$GITHUB_ENV"
+          fi
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
         with:
-          name: TERRA_AR_Studio_Pro-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          gradle-version: '8.9'
+          cache-read-only: false
+
+      - name: Ensure Gradle Wrapper & Build (:app:assembleDebug)
+        working-directory: ${{ steps.prepare.outputs.project_dir }}
+        shell: bash
+        env:
+          GRADLE_TASK: ":app:assembleDebug"
+          ANDROID_APP_MODULE: "app"
+          CUSTOM_GRADLE_ARGS: ""
+        run: |
+          set -euo pipefail
+          EXTRA_ARR=()
+          if [ -n "${CUSTOM_GRADLE_ARGS:-}" ]; then
+            read -r -a EXTRA_ARR <<< "$CUSTOM_GRADLE_ARGS"
+          fi
+          NINJA_BIN=$(find "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}/cmake" -name ninja -type f 2>/dev/null | sort -V | tail -n 1) || NINJA_BIN=""
+          if [ -z "$NINJA_BIN" ] && command -v ninja >/dev/null 2>&1; then
+            NINJA_BIN=$(command -v ninja)
+          fi
+          if [ -n "$NINJA_BIN" ]; then
+            cat > /tmp/ninja-continue.sh << WRAP_EOF
+          #!/usr/bin/env bash
+          exec "$NINJA_BIN" -k 0 "\$@"
+          WRAP_EOF
+            chmod +x /tmp/ninja-continue.sh
+            cat > /tmp/ndk-continue.init.gradle << 'INIT_EOF'
+          allprojects { proj ->
+              def applyCmakeFlags = { androidExt ->
+                  try {
+                      def cmakeExt = androidExt?.externalNativeBuild?.cmake
+                      if (cmakeExt != null) {
+                          cmakeExt.arguments("-DCMAKE_NINJA_FORCE_RESPONSE_FILE=ON", "-DCMAKE_MAKE_PROGRAM=/tmp/ninja-continue.sh")
+                      }
+                  } catch (Throwable ignored) {}
+              }
+              proj.plugins.withId("com.android.application") {
+                  applyCmakeFlags(proj.extensions.findByName("android"))
+              }
+              proj.plugins.withId("com.android.library") {
+                  applyCmakeFlags(proj.extensions.findByName("android"))
+              }
+              proj.afterEvaluate {
+                  applyCmakeFlags(proj.extensions.findByName("android"))
+              }
+          }
+          INIT_EOF
+            EXTRA_ARR+=("--init-script" "/tmp/ndk-continue.init.gradle")
+          fi
+          SIGN_ARR=()
+          if [ ! -f ./gradlew ] || [ ! -f "gradle/wrapper/gradle-wrapper.jar" ] || ! unzip -t -q "gradle/wrapper/gradle-wrapper.jar" >/dev/null 2>&1; then
+            echo "Gradle wrapper missing or incomplete, generating Gradle 8.9 wrapper..."
+            gradle wrapper --gradle-version 8.9 --distribution-type bin
+          fi
+          chmod +x gradlew
+          TASK_TO_RUN="$GRADLE_TASK"
+          if [ ! -d "$ANDROID_APP_MODULE" ] && ! grep -Eq "include.*:$ANDROID_APP_MODULE" settings.gradle settings.gradle.kts 2>/dev/null; then
+            if [ -f build.gradle ] || [ -f build.gradle.kts ]; then
+              TASK_TO_RUN="${GRADLE_TASK#:$ANDROID_APP_MODULE:}"
+            fi
+          fi
+          ./gradlew --version
+          ./gradlew "$TASK_TO_RUN" --continue --no-daemon --stacktrace "${EXTRA_ARR[@]}" "${SIGN_ARR[@]}"
+
+      - name: Locate & Verify Output (apk)
+        id: find_output
+        shell: bash
+        env:
+          PROJECT_DIR: ${{ steps.prepare.outputs.project_dir }}
+          OUTPUT_EXT: "apk"
+          EXPECT_SIGNED: "true"
+        run: |
+          set -euo pipefail
+          SEARCH_ROOT="${PROJECT_DIR:-src_project}"
+          mapfile -t CANDIDATES < <(find "$SEARCH_ROOT" -type f -iname "*.$OUTPUT_EXT" ! -iname "*unaligned*" ! -path "*/intermediates/*" | sort)
+          if [ ${#CANDIDATES[@]} -eq 0 ]; then
+            echo "ERROR: No .$OUTPUT_EXT build output found under $SEARCH_ROOT!" >&2
+            exit 1
+          fi
+          OUT_PATH="${CANDIDATES[0]}"
+          unzip -t -q "$OUT_PATH"
+          if [ "$EXPECT_SIGNED" = "true" ]; then
+            APKSIGNER_BIN=$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -name apksigner -type f 2>/dev/null | sort -V | tail -n 1)
+            if [ -n "$APKSIGNER_BIN" ]; then
+              "$APKSIGNER_BIN" verify --print-certs "$OUT_PATH"
+            fi
+          fi
+          sha256sum "$OUT_PATH"
+          echo "Verified output: $OUT_PATH"
+          echo "output_path=$OUT_PATH" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tayyor-apk
+          path: |
+            **/build/outputs/**/*.apk
+            **/build/outputs/**/*.aab
+            **/build/app/outputs/**/*.apk
+            **/build/app/outputs/**/*.aab
+          retention-days: 14
           if-no-files-found: error
+
+      - name: Clean Temporary Signing & Build Secrets
+        if: always()
+        shell: bash
+        run: |
+          rm -f /tmp/release_upload.keystore src_project/android/key.properties firebase-config.json
