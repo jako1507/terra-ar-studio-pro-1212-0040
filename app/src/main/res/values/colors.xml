@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="terra_accent">#6FF5C8</color>
+    <color name="terra_on_accent">#06231B</color>
+    <color name="terra_text">#F2F7F5</color>
+    <color name="terra_sub">#9FB4AC</color>
+    <color name="terra_glass">#8A101826</color>
+    <color name="terra_stroke">#59FFFFFF</color>
+    <color name="terra_bg">#070D14</color>
+    <color name="terra_track">#33253A4E</color>
+</resources>

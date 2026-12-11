@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TERRA AR Studio Pro</string>
+    <string name="status_boot">TERRA Pro engine ishga tushmoqda…</string>
+    <string name="panel_hint">Ekranga bosing — uy joylashadi. Oldinga yursangiz ichiga kirasiz.</string>
+    <string name="btn_load">📂 Model</string>
+    <string name="btn_place">🎯 Joylash</string>
+    <string name="btn_reset">↺ Reset</string>
+    <string name="label_length">Uzunlik</string>
+    <string name="label_width">Eni</string>
+    <string name="label_height">Balandlik</string>
+    <string name="label_rotation">Burilish</string>
+    <string name="label_elevation">Qavat / Balandlik</string>
+    <string name="camera_needed">Kamera ruxsati kerak — sozlamalardan bering</string>
+    <string name="anchor_reset">Anchor oʻchirildi — qayta joylang</string>
+</resources>

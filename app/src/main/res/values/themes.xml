@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Framework Material tema: tashqi resurs bog'liqligi yo'q -->
+    <style name="Theme.TerraAR" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorPrimary">@color/terra_bg</item>
+        <item name="android:colorPrimaryDark">@color/terra_bg</item>
+        <item name="android:colorAccent">@color/terra_accent</item>
+        <item name="android:windowBackground">@color/terra_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

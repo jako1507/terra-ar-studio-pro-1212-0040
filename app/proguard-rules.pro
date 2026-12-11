@@ -1,0 +1,3 @@
+-keep class com.google.ar.** { *; }
+-keep class com.terra.arstudio.** { *; }
+-dontwarn com.google.ar.**
